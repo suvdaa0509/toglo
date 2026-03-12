@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="mn">
+<head>
+    <meta charset="UTF-8">
+    <title>Enzyme Battle Royale - Time Attack</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #0f0c29; color: white; display: flex; flex-direction: column; align-items: center; min-height: 100vh; margin: 0; overflow-x: hidden; }
+        .screen { display: none; width: 90%; max-width: 800px; text-align: center; margin-top: 30px; }
+        .active { display: block; }
+        
+        /* Хугацаа хэмжигч */
+        #timer-container { width: 100%; height: 8px; background: #333; margin-bottom: 20px; border-radius: 4px; overflow: hidden; }
+        #timer-bar { width: 100%; height: 100%; background: #ffcc00; transition: linear 1s; }
+
+        /* Тоглогчид */
+        .players-container { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 15px; margin-bottom: 20px; }
+        .player-card { background: #1b1b3a; padding: 10px; border-radius: 12px; border: 2px solid #222; transition: 0.3s; }
+        .player-card.active-turn { border-color: #00d2ff; box-shadow: 0 0 15px #00d2ff; }
+        .player-card.eliminated { opacity: 0.3; background: #000; }
+        
+        .hp-bar { width: 100%; height: 8px; background: #111; border-radius: 4px; margin-top: 5px; overflow: hidden; }
+        .hp-fill { height: 100%; background: #ff0055; width: 100%; transition: 0.5s; }
+
+        /* Асуулт */
+        #question-box { background: #16213e; padding: 25px; border-radius: 20px; border: 1px solid #0f3460; position: relative; }
+        .options-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 15px; }
+        button { background: #0f3460; color: white; border: 1px solid #00d2ff; padding: 12px; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.2s; }
+        button:hover:not(:disabled) { background: #00d2ff; color: #000; transform: scale(1.02); }
+        button:disabled { opacity: 0.6; cursor: default; }
+
+        .feedback-text { font-size: 2.5rem; font-weight: bold; position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); z-index: 100; pointer-events: none; opacity: 0; }
+        .show-msg { animation: popMsg 1s forwards; }
+        @keyframes popMsg { 0% { opacity: 0; } 50% { opacity: 1; } 100% { opacity: 0; } }
+        
+        .confetti { position: absolute; width: 8px; height: 8px; z-index: 1000; pointer-events: none; }
+    </style>
+</head>
+<body>
+
+    <div id="setup-count" class="screen active">
+        <h1>Amjilt BRO's</h1>
+        <p>Тоглогчийн тоо:</p>
+        <button onclick="setupNames(2)">2</button>
+        <button onclick="setupNames(3)">3</button>
+        <button onclick="setupNames(4)">4</button>
+    </div>
+
+    <div id="setup-names" class="screen">
+        <h2>Нэрсээ оруулна уу</h2>
+        <div id="name-inputs-container"></div>
+        <button style="background:#4ecca3; margin-top:20px;" onclick="startGame()">ЭХЛЭХ ⚔️</button>
+    </div>
+
+    <div id="game" class="screen">
+        <div id="timer-container"><div id="timer-bar"></div></div>
+        <div id="floating-feedback" class="feedback-text"></div>
+        <div class="turn-indicator" id="current-turn-text" style="font-size: 1.5rem; margin-bottom: 10px;"></div>
+        <div class="players-container" id="players-display"></div>
+        <div id="question-box">
+            <h3 id="question-text"></h3>
+            <div class="options-grid" id="options-display"></div>
+        </div>
+    </div>
+
+    <div id="end" class="screen">
+        <h1 id="winner-text"></h1>
+        <button onclick="location.reload()">Дахин тоглох</button>
+    </div>
+
+<script>
+    // 30 асуулт бүхий сан
+    const allQuestions = [
+        { q: "Энзимийн үндсэн бүтэц юунаас тогтох вэ?", a: ["Өөх тос", "Уураг", "Нүүрс ус", "Нуклеотид"], c: 1 },
+        { q: "Энзимт урвалын хурд хамгийн өндөр байх pH-ийг юу гэх вэ?", a: ["Минималь", "Нейтраль", "Оптималь", "Максималь"], c: 2 },
+        { q: "Сахарозыг задалдаг энзим?", a: ["Сахараза", "Мальтаза", "Лактаза", "Амилаза"], c: 0 },
+        { q: "Каталаза энзим H2O2-ийг юу болгож задлах вэ?", a: ["H2 + O2", "H2O + O2", "H2O + CO2", "O3"], c: 1 },
+        { q: "Энзим урвалын юуг бууруулж хурдасгадаг вэ?", a: ["Температур", "Субстрат", "Идэвхжлийн энерги", "Vmax"], c: 2 },
+        { q: "Km (Михаэлис-Ментоны тогтмол) бага байвал энзим субстраттай яаж холбогдох вэ?", a: ["Сул", "Хүчтэй", "Холбогдохгүй", "Зөвхөн хүчилд"], c: 1 },
+        { q: "Уургийн бүтэц эргэж сэргэхээргүй эвдрэхийг юу гэх вэ?", a: ["Гидролиз", "Денатураци", "Катализ", "Синтез"], c: 1 },
+        { q: "Энзимийн субстраттай холбогддог хэсгийг юу гэх вэ?", a: ["Төв цэг", "Холбоос", "Идэвхтэй төв", "Кофермент"], c: 2 },
+        { q: "Ходоодны хүчиллэг орчинд ажилладаг энзим аль нь вэ?", a: ["Трипсин", "Пепсин", "Амилаза", "Липаза"], c: 1 },
+        { q: "Энзимт урвалд субстратын концентраци ихсэхэд хурд яах вэ?", a: ["Байнга өснө", "Тогтмол байна", "Vmax хүртэл өсөөд тогтоно", "Буурна"], c: 2 },
+        { q: "Температур 60°C-ээс дээш гарахад ихэнх энзим яадаг вэ?", a: ["Идэвхжинэ", "Денатурацид орно", "Царцана", "Өөрчлөгдөхгүй"], c: 1 },
+        { q: "Амилаза энзим цардуулыг юу болгож задлах вэ?", a: ["Глюкоз", "Мальтоз", "Амин хүчил", "Глицерин"], c: 1 },
+        { q: "Энзим өөрөө урвалд зарцуулагддаг уу?", a: ["Тийм", "Үгүй, катализатор", "Заримдаа", "Зөвхөн эхэнд нь"], c: 1 },
+        { q: "Энзимийн идэвхтэй төв болон субстратын холбоог ямар онолтой зүйрлэдэг вэ?", a: ["Хаалга ба бариул", "Түлхүүр ба цоож", "Гэрэл ба сүүдэр", "Ус ба тос"], c: 1 },
+        { q: "Vmax гэж юу вэ?", a: ["Минималь хурд", "Максималь хурд", "Дундаж хурд", "Хугацаа"], c: 1 },
+        { q: "Ингибитор гэж юу вэ?", a: ["Хурдасгагч", "Саатуулагч", "Субстрат", "Бүтээгдэхүүн"], c: 1 },
+        { q: "Нуклеаза энзим юуг задлах вэ?", a: ["Уураг", "Өөх тос", "Нуклеин хүчил", "Цардуул"], c: 2 },
+        { q: "Энзим нь ихэвчлэн ямар хэлбэрийн уураг байдаг вэ?", a: ["Бөмбөлөг (Globular)", "Утаслаг (Fibrous)", "Шулуун", "Аль нь ч биш"], c: 0 },
+        { q: "Кофактор гэж юу вэ?", a: ["Энзимийн туслах хэсэг", "Субстратын төрөл", "Ингибитор", "Бүтээгдэхүүн"], c: 0 },
+        { q: "pH 12 орчинд Пепсин яах вэ?", a: ["Маш сайн ажиллана", "Денатурацид орно", "Тогтвортой байна", "Идэвхжинэ"], c: 1 },
+        { q: "Энзимт урвалын үр дүнд үүсэж буй бодисыг юу гэх вэ?", a: ["Субстрат", "Бүтээгдэхүүн", "Комплекс", "Элемент"], c: 1 },
+        { q: "Сахароз задрахад Глюкозоос гадна юу үүсдэг вэ?", a: ["Мальтоз", "Галактоз", "Фруктоз", "Лактоз"], c: 2 },
+        { q: "Энзим болон субстрат холбогдсон түр зуурын бүтцийг юу гэх вэ?", a: ["E-S Комплекс", "E-P Комплекс", "Идэвхтэй цэг", "Уургийн бөөгнөрөл"], c: 0 },
+        { q: "Энзим бүр зөвхөн нэг төрлийн субстраттай холбогдохыг юу гэх вэ?", a: ["Түгээмэл чанар", "Өвөрмөц чанар", "Олон талт чанар", "Нейтраль чанар"], c: 1 },
+        { q: "Сүүн хүчлийн бактерийн энзим ямар орчинд ажиллах вэ?", a: ["Хүчиллэг", "Шүлтлэг", "Нейтраль", "Хэт шүлтлэг"], c: 0 },
+        { q: "Энзимийн идэвхийг хэмжих нэгж?", a: ["Минутад задарсан субстрат", "Метр/секунд", "Градус", "Литраар"], c: 0 },
+        { q: "Липаза энзим юуг задлах вэ?", a: ["Уураг", "Цардуул", "Өөх тос (Липид)", "Глюкоз"], c: 2 },
+        { q: "Энзимийг үйлдвэрт ашиглахын давуу тал?", a: ["Өндөр температур шаарддаг", "Бага энергиэр хурдан явагддаг", "Үнэтэй", "Хортой"], c: 1 },
+        { q: "Каталаза энзим хүний биеийн аль эрхтэнд хамгийн их байдаг вэ?", a: ["Бөөр", "Элэг", "Зүрх", "Уушги"], c: 1 },
+        { q: "Михаэлис-Ментоны тэгшитгэл юуны хамаарлыг харуулдаг вэ?", a: ["pH ба Температур", "Концентраци ба Хурд", "Хурд ба Цаг", "Энерги ба Хүч"], c: 1 }
+    ];
+
+    let players = [];
+    let currentPlayerIdx = -1;
+    let availableQuestions = [];
+    let timer;
+    let timeLeft;
+
+    function setupNames(num) {
+        document.getElementById('setup-count').classList.remove('active');
+        document.getElementById('setup-names').classList.add('active');
+        const container = document.getElementById('name-inputs-container');
+        container.innerHTML = '';
+        for(let i=0; i<num; i++) {
+            container.innerHTML += `<div style="margin:8px"><input type="text" id="name-${i}" placeholder="Тоглогч ${i+1}" style="padding:10px; border-radius:5px; border:none; width:80%"></div>`;
+        }
+    }
+
+    function startGame() {
+        const inputs = document.querySelectorAll('#name-inputs-container input');
+        players = Array.from(inputs).map((input, i) => ({
+            name: input.value || `Тоглогч ${i+1}`,
+            hp: 100,
+            eliminated: false
+        }));
+        
+        // Асуултуудыг холих
+        availableQuestions = [...allQuestions].sort(() => Math.random() - 0.5);
+        
+        document.getElementById('setup-names').classList.remove('active');
+        document.getElementById('game').classList.add('active');
+        nextTurn();
+    }
+
+    function startTimer() {
+        clearInterval(timer);
+        timeLeft = 15; // 15 секунд
+        const bar = document.getElementById('timer-bar');
+        bar.style.width = "100%";
+        bar.style.background = "#ffcc00";
+
+        timer = setInterval(() => {
+            timeLeft--;
+            bar.style.width = (timeLeft / 15) * 100 + "%";
+            
+            if (timeLeft <= 5) bar.style.background = "#ff4b2b";
+            
+            if (timeLeft <= 0) {
+                clearInterval(timer);
+                handleWrong("Хугацаа дууслаа! ⏰");
+            }
+        }, 1000);
+    }
+
+    function checkAnswer(isCorrect) {
+        clearInterval(timer);
+        if (isCorrect) {
+            handleCorrect();
+        } else {
+            handleWrong("Алдлаа! ❄️");
+        }
+    }
+
+    function handleCorrect() {
+        createConfetti();
+        showFeedback("Янзтай бро! 🌟", "#4ecca3");
+        setTimeout(nextTurn, 1500);
+    }
+
+    function handleWrong(msg) {
+        const p = players[currentPlayerIdx];
+        p.hp -= 34;
+        if (p.hp <= 0) { p.hp = 0; p.eliminated = true; }
+        
+        showFeedback(msg, "#ff4b2b");
+        renderPlayers();
+        setTimeout(nextTurn, 1500);
+    }
+
+    function showFeedback(text, color) {
+        const f = document.getElementById('floating-feedback');
+        f.innerText = text;
+        f.style.color = color;
+        f.classList.add('show-msg');
+        document.querySelectorAll('.options-grid button').forEach(b => b.disabled = true);
+        setTimeout(() => f.classList.remove('show-msg'), 1400);
+    }
+
+    function nextTurn() {
+        const active = players.filter(p => !p.eliminated);
+        if (active.length === 1) {
+            endGame(`ЯЛАГЧ: ${active[0].name} ✨`);
+            return;
+        }
+        if (availableQuestions.length === 0) {
+            availableQuestions = [...allQuestions].sort(() => Math.random() - 0.5);
+        }
+
+        do { currentPlayerIdx = (currentPlayerIdx + 1) % players.length; } while (players[currentPlayerIdx].eliminated);
+        
+        document.getElementById('current-turn-text').innerText = `${players[currentPlayerIdx].name}-ийн ээлж`;
+        renderPlayers();
+        showQuestion();
+        startTimer();
+    }
+
+    function showQuestion() {
+        const qData = availableQuestions.pop();
+        document.getElementById('question-text').innerText = qData.q;
+        const optDiv = document.getElementById('options-display');
+        optDiv.innerHTML = '';
+        
+        // Хариултуудыг холих
+        const opts = qData.a.map((t, i) => ({t, i})).sort(() => Math.random() - 0.5);
+        
+        opts.forEach(opt => {
+            const btn = document.createElement('button');
+            btn.innerText = opt.t;
+            btn.onclick = () => checkAnswer(opt.i === qData.c);
+            optDiv.appendChild(btn);
+        });
+    }
+
+    function renderPlayers() {
+        const container = document.getElementById('players-display');
+        container.innerHTML = '';
+        players.forEach((p, idx) => {
+            container.innerHTML += `
+                <div class="player-card ${idx === currentPlayerIdx ? 'active-turn' : ''} ${p.eliminated ? 'eliminated' : ''}">
+                    <div style="font-weight:bold; font-size:14px">${p.name}</div>
+                    <div class="hp-bar"><div class="hp-fill" style="width: ${p.hp}%"></div></div>
+                </div>`;
+        });
+    }
+
+    function createConfetti() {
+        for(let i=0; i<30; i++) {
+            const c = document.createElement('div');
+            c.className = 'confetti';
+            c.style.left = Math.random() * 100 + 'vw';
+            c.style.top = "-10px";
+            c.style.backgroundColor = `hsl(${Math.random()*360}, 100%, 50%)`;
+            document.body.appendChild(c);
+            c.animate([
+                { transform: 'translateY(0) rotate(0)', opacity: 1 },
+                { transform: `translateY(100vh) translateX(${Math.random()*100-50}px) rotate(720deg)`, opacity: 0 }
+            ], { duration: 2000 });
+            setTimeout(() => c.remove(), 2000);
+        }
+    }
+
+    function endGame(msg) {
+        clearInterval(timer);
+        document.getElementById('game').classList.remove('active');
+        document.getElementById('end').classList.add('active');
+        document.getElementById('winner-text').innerText = msg;
+    }
+</script>
+</body>
+</html>
